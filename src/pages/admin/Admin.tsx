@@ -4,12 +4,32 @@ import { LogOut } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ThemeToggle } from "../../components/ThemeToggle";
 import { church } from "../../data/site";
+import { consumeSignInLink, readLinkParams, type LinkOutcome } from "../../lib/signInLink";
 import { supabase, supabaseConfigured } from "../../lib/supabase";
 import { Dashboard } from "./Dashboard";
 import { LoginForm } from "./LoginForm";
 
 /** Result of looking the signed-in user up in public.admins. */
 type AdminCheck = { userId: string; result: "admin" | "denied" | "error" };
+
+/**
+ * A sign-in link (?token_hash=...&type=...) is checked once, and every mount
+ * of this page shares the result. React mounts twice in development, and a
+ * second check of the same token would fail as "already used".
+ */
+let pendingLink: Promise<LinkOutcome> | undefined;
+
+function checkSignInLink(): Promise<LinkOutcome> | undefined {
+  if (!pendingLink && readLinkParams(window.location.search).kind !== "none") {
+    pendingLink = consumeSignInLink({
+      location: window.location,
+      // Keep React Router's own history state; only the address changes.
+      replaceState: (url) => window.history.replaceState(window.history.state, "", url),
+      verifyOtp: (params) => supabase.auth.verifyOtp(params),
+    });
+  }
+  return pendingLink;
+}
 
 /**
  * /admin — private page for church staff. Not linked from the site and
@@ -21,6 +41,28 @@ export default function Admin() {
   // arriving in a magic-link URL), then a session or null.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [check, setCheck] = useState<AdminCheck>();
+  // "checking" while a sign-in link from an email is being verified.
+  const [link, setLink] = useState<LinkOutcome | "checking">(() =>
+    supabaseConfigured && (pendingLink || readLinkParams(window.location.search).kind !== "none")
+      ? "checking"
+      : { status: "none" },
+  );
+
+  useEffect(() => {
+    if (!supabaseConfigured) return;
+    const linkCheck = checkSignInLink();
+    if (!linkCheck) return;
+    let cancelled = false;
+    linkCheck.then((outcome) => {
+      if (cancelled) return;
+      pendingLink = undefined;
+      // A successful check also fires SIGNED_IN, which sets the session below.
+      setLink(outcome);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     document.title = "Admin — GracePlace Winnipeg";
@@ -66,6 +108,13 @@ export default function Admin() {
         VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY were not set when this site was built.
       </Notice>
     );
+  } else if (link === "checking") {
+    content = (
+      <div className="flex flex-col items-center gap-4 py-24" role="status">
+        <span className="loading loading-spinner loading-lg text-primary" aria-hidden="true" />
+        <p className="text-[15px] text-base-content/65">Signing you in…</p>
+      </div>
+    );
   } else if (session === undefined || (session && check?.userId !== userId)) {
     content = (
       <div className="flex justify-center py-24" role="status" aria-label="Loading">
@@ -73,7 +122,7 @@ export default function Admin() {
       </div>
     );
   } else if (!session) {
-    content = <LoginForm />;
+    content = <LoginForm initialError={link.status === "failed" ? link.message : undefined} />;
   } else if (check?.result === "denied") {
     content = (
       <Notice title="You don't have access">

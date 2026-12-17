@@ -145,6 +145,12 @@ Because the Site URL belongs to Words, the login sets its redirect explicitly
 to `<this site>/admin`. That URL must be listed under **Authentication → URL
 Configuration → Redirect URLs**, or Supabase sends the link to Words instead.
 
+`/admin` also accepts links in the token-hash format the email templates use,
+`/admin?token_hash=…&type=email` (or `magiclink` / `invite`). It verifies the
+token once, removes it from the address bar first, and on an expired or used
+link shows "This sign-in link has expired or was already used." with the
+login form. The logic is in [`src/lib/signInLink.ts`](src/lib/signInLink.ts).
+
 The database enforces all of this with row-level security (see
 [`supabase/migrations/`](supabase/migrations/)): the public key can read active
 series and insert a question for an active series, but can never read

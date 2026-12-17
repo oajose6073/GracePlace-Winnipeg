@@ -1,24 +1,24 @@
 import { useState, type FormEvent } from "react";
 import { MailCheck } from "lucide-react";
+import { LINK_EXPIRED } from "../../lib/signInLink";
 import { supabase } from "../../lib/supabase";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** An expired or reused magic link comes back as #error_description=... */
+/** An expired or reused link in the older format comes back as #error_description=... */
 function linkErrorFromUrl(): string | undefined {
   const params = new URLSearchParams(window.location.hash.slice(1));
   const description = params.get("error_description");
   if (!description) return undefined;
-  window.history.replaceState(null, "", window.location.pathname);
-  return params.get("error_code") === "otp_expired"
-    ? "That sign-in link has expired or was already used. Request a new one below."
-    : description.replace(/\+/g, " ");
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  return params.get("error_code") === "otp_expired" ? LINK_EXPIRED : description.replace(/\+/g, " ");
 }
 
-export function LoginForm() {
+/** initialError: why a sign-in link from an email did not work, if it didn't. */
+export function LoginForm({ initialError }: { initialError?: string }) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
-  const [error, setError] = useState<string | undefined>(linkErrorFromUrl);
+  const [error, setError] = useState<string | undefined>(() => initialError ?? linkErrorFromUrl());
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
